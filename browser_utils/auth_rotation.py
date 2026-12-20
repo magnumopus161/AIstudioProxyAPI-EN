@@ -450,6 +450,7 @@ async def perform_auth_rotation(target_model_id: str = None) -> bool:
     logger.info("🔒 Request processing locked.")
 
     should_release_lock = True
+    rotation_succeeded = False
 
     try:
         # [FINAL-02] Depletion Guard Check
@@ -511,15 +512,15 @@ async def perform_auth_rotation(target_model_id: str = None) -> bool:
             except Exception as e:
                 logger.critical(f"🚨 Emergency activation failed: {e}")
 
-            # Only if soft emergency operation fails, then consider partial shutdown
-            # But still try to maintain some level of service
+            # Soft emergency failed and no healthy profile is available.
+            # Release the lock so requests fail fast with a clear error instead of
+            # hanging forever behind a permanently-cleared rotation lock.
             logger.critical(
-                "🚨 Entering minimal operation mode - limited service available"
+                "🚨 No emergency profile available; releasing lock and failing rotation "
+                "(requests will surface quota/service errors instead of hanging)."
             )
-
-            # PERMANENT LOCK (Do not release GlobalState.AUTH_ROTATION_LOCK)
-            # We leave the lock cleared so no new requests can proceed.
-            should_release_lock = False
+            GlobalState.reset_quota_status()
+            should_release_lock = True
             return False
 
         # Record this attempt
@@ -568,7 +569,13 @@ async def perform_auth_rotation(target_model_id: str = None) -> bool:
                 if min_expiry != float("inf"):
                     # Add a small buffer to avoid timing issues
                     wait_time = (min_expiry - now) + 1
-                    if wait_time > 0:
+                    if wait_time > 120:
+                        logger.warning(
+                            f"⏭️ Next profile cooldown is too long ({wait_time:.0f}s). "
+                            "Skipping long wait to avoid blocking requests; rotation will be retried later."
+                        )
+                        next_profile_path = None
+                    elif wait_time > 0:
                         logger.info(
                             f"🕒 Waiting for {wait_time:.2f} seconds for the next profile to become available."
                         )
@@ -585,6 +592,10 @@ async def perform_auth_rotation(target_model_id: str = None) -> bool:
                     )
                     logger.critical("♻️ ROTATION FAILED - No profiles available")
                     logger.critical("♻️ =========================================")
+                    # No profile can be rotated in now. Clear the global quota flag so
+                    # parked requests fail fast on the real request path (proper quota
+                    # error) instead of looping in lock-wait/requeue forever.
+                    GlobalState.reset_quota_status()
                     return False
 
             # Always place the *previous* profile on cooldown on the first attempt
@@ -707,6 +718,7 @@ async def perform_auth_rotation(target_model_id: str = None) -> bool:
                         f"♻️ ROTATION SUCCESSFUL with profile: {new_profile_name}"
                     )
                     logger.info("♻️ =========================================")
+                    rotation_succeeded = True
                     return True
                 else:
                     # Canary test failed, profile is bad

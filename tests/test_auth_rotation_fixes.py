@@ -281,11 +281,12 @@ class TestAuthRotationLogic(unittest.TestCase):
             # Act
             result = await perform_auth_rotation()
 
-            # Assert - Verify emergency mode was activated and rotation failed
+            # Assert - Verify emergency mode was activated and rotation failed.
+            # Lock SHOULD be released so requests fail fast instead of hanging on a
+            # permanently-cleared rotation lock when no emergency profile exists.
             self.assertFalse(result)
             self.assertTrue(mock_global_state.DEPLOYMENT_EMERGENCY_MODE)
-            # Lock should NOT be released (left cleared) in emergency mode
-            self.assertFalse(mock_global_state.AUTH_ROTATION_LOCK.is_set())
+            self.assertTrue(mock_global_state.AUTH_ROTATION_LOCK.is_set())
 
         asyncio.run(run_test())
 
