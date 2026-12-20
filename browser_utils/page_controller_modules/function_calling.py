@@ -352,12 +352,33 @@ class FunctionCallingController(BaseController):
             except Exception:
                 pass
 
-            await edit_button.first.click(timeout=CLICK_TIMEOUT_MS)
+            opened = False
+            for click_mode in ("click", "js", "force"):
+                try:
+                    if click_mode == "click":
+                        await edit_button.first.click(timeout=CLICK_TIMEOUT_MS)
+                    elif click_mode == "js":
+                        await edit_button.first.evaluate("el => el.click()")
+                    else:
+                        await edit_button.first.click(
+                            timeout=CLICK_TIMEOUT_MS, force=True
+                        )
+                except Exception:
+                    continue
+                try:
+                    await expect_async(dialog.first).to_be_visible(timeout=1500)
+                    opened = True
+                    break
+                except Exception:
+                    try:
+                        await self.page.keyboard.press("Escape")
+                    except Exception:
+                        pass
 
-            # Wait for dialog to appear
-            await expect_async(dialog.first).to_be_visible(
-                timeout=SELECTOR_VISIBILITY_TIMEOUT_MS
-            )
+            if not opened:
+                raise TimeoutError(
+                    "Function declarations dialog did not appear after click attempts"
+                )
 
             elapsed = time.perf_counter() - start_time
             if FUNCTION_CALLING_DEBUG:
@@ -396,9 +417,13 @@ class FunctionCallingController(BaseController):
                     await asyncio.sleep(0.2)
             except Exception:
                 pass
-            from browser_utils.operations import save_error_snapshot
+            if getattr(self, "_fc_dialog_snapshot_req_id", None) != self.req_id:
+                self._fc_dialog_snapshot_req_id = self.req_id
+                from browser_utils.operations import save_error_snapshot
 
-            await save_error_snapshot(f"function_dialog_open_error_{self.req_id}")
+                await save_error_snapshot(
+                    f"function_dialog_open_error_{self.req_id}"
+                )
             return False
 
     async def _switch_to_code_editor_tab(
