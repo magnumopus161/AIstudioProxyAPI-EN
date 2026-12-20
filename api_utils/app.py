@@ -117,7 +117,7 @@ async def _start_stream_proxy():
         state.logger.info("STREAM proxy process started. Waiting for 'READY' signal...")
 
         try:
-            ready_signal = await asyncio.to_thread(state.STREAM_QUEUE.get, timeout=15)
+            ready_signal = await asyncio.to_thread(state.STREAM_QUEUE.get, timeout=60)
             if ready_signal == "READY":
                 state.logger.info(
                     "[SUCCESS] Received 'READY' signal from STREAM proxy."

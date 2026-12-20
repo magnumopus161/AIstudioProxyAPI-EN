@@ -177,7 +177,7 @@ async def initialize_page_logic(  # pragma: no cover
             if storage_state_path_to_use
             else None
         )
-        context_options: Dict[str, Any] = {"viewport": {"width": 460, "height": 800}}
+        context_options: Dict[str, Any] = {"viewport": {"width": 1440, "height": 900}}
         if storage_state_path_to_use:
             context_options["storage_state"] = storage_state_path_to_use
             from api_utils.server_state import state
@@ -434,7 +434,7 @@ async def initialize_page_logic(  # pragma: no cover
             model_name_locator = found_page.locator(MODEL_NAME_SELECTOR)
             try:
                 model_name_on_page = await model_name_locator.first.inner_text(
-                    timeout=5000
+                    timeout=30000
                 )
             except PlaywrightAsyncError as e:
                 logger.error(f"Error getting model name (model_name_locator): {e}")
