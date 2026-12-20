@@ -10,23 +10,27 @@ async def initialize_request_context(
     req_id: str, request: ChatCompletionRequest
 ) -> RequestContext:
     from api_utils.server_state import state
+    from api_utils.worker_context import get_current_worker
 
     set_request_id(req_id)
     state.logger.debug(
         f"[Request] Parameters: Model={request.model}, Stream={request.stream}"
     )
 
+    worker = get_current_worker()
     context: RequestContext = cast(
         RequestContext,
         {
             "logger": state.logger,
             "page": state.page_instance,
-            "is_page_ready": state.is_page_ready,
+            "is_page_ready": bool(worker.is_page_ready) if worker else state.is_page_ready,
             "parsed_model_list": state.parsed_model_list,
             "current_ai_studio_model_id": state.current_ai_studio_model_id,
             "model_switching_lock": state.model_switching_lock,
             "page_params_cache": state.page_params_cache,
             "params_cache_lock": state.params_cache_lock,
+            "stream_queue": state.STREAM_QUEUE,
+            "worker_id": worker.index if worker else None,
             "is_streaming": request.stream,
             "model_actually_switched": False,
             "requested_model": request.model,

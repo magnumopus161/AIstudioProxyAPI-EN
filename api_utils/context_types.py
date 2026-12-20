@@ -45,6 +45,8 @@ class RequestContext(TypedDict):
     model_switching_lock: Lock
     page_params_cache: Dict[str, Any]
     params_cache_lock: Lock
+    stream_queue: Any
+    worker_id: Optional[int]
 
     # Request-specific state (always initialized)
     is_streaming: bool

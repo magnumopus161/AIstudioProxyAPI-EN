@@ -22,11 +22,12 @@ async def use_stream_response(
     check_client_disconnected: Optional[Callable] = None,
     stream_start_time: float = 0.0,
     enable_silence_detection: bool = True,
+    stream_queue: Optional[Any] = None,
 ) -> AsyncGenerator[Any, None]:
     """Enhanced stream response handler with UI-based generation active checks."""
     from api_utils.server_state import state
 
-    STREAM_QUEUE = state.STREAM_QUEUE
+    STREAM_QUEUE = stream_queue if stream_queue is not None else state.STREAM_QUEUE
     logger = state.logger
     from browser_utils.page_controller import PageController
     from config import (
@@ -432,7 +433,7 @@ async def use_stream_response(
                     try:
                         from api_utils.server_state import state
 
-                        page_instance = state.page_instance
+                        page_instance = page or state.page_instance
                         if page_instance:
                             await page_instance.reload()
                     except Exception:
@@ -461,15 +462,15 @@ async def use_stream_response(
         logger.info(
             f"[{req_id}] Stream response completed. Items: {received_items_count}"
         )
-        await clear_stream_queue()
+        await clear_stream_queue(STREAM_QUEUE)
 
 
-async def clear_stream_queue():
+async def clear_stream_queue(stream_queue: Optional[Any] = None):
     import queue
 
     from api_utils.server_state import state
 
-    STREAM_QUEUE = state.STREAM_QUEUE
+    STREAM_QUEUE = stream_queue if stream_queue is not None else state.STREAM_QUEUE
     logger = state.logger
 
     if STREAM_QUEUE is None:

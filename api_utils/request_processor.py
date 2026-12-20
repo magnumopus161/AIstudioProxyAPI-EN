@@ -277,6 +277,7 @@ async def _handle_auxiliary_stream_response(
         try:
             completion_event = Event()
             page = context["page"]
+            stream_queue = context.get("stream_queue") or state.STREAM_QUEUE
 
             # [RESILIENT-WRAPPER] Wrap the stream generator with retry/rotation logic
             def aux_stream_factory(event_to_signal: Event):
@@ -289,6 +290,7 @@ async def _handle_auxiliary_stream_response(
                     timeout=timeout,
                     silence_threshold=silence_threshold,
                     page=page,  # <--- CRITICAL: This enables the auto-scroll logic in stream.py
+                    stream_queue=stream_queue,
                 )
 
             resilient_gen = resilient_stream_generator(
@@ -337,6 +339,7 @@ async def _handle_auxiliary_stream_response(
             timeout=timeout,
             silence_threshold=silence_threshold,
             enable_silence_detection=False,
+            stream_queue=context.get("stream_queue"),
         ):
             check_client_disconnected(f"Non-streaming aux stream - loop ({req_id}): ")
 

@@ -19,11 +19,35 @@ from .client_connection import check_client_connection
 
 
 async def queue_worker() -> None:
-    """Queue worker, processes tasks in the request queue"""
+    """Spawn one loop per worker context (or a single legacy loop)."""
+    from api_utils.worker_context import (
+        reset_current_worker,
+        set_current_worker,
+        worker_contexts,
+    )
+
+    if not worker_contexts:
+        await _run_worker_loop(None)
+        return
+
+    async def _runner(worker):
+        token = set_current_worker(worker)
+        try:
+            await _run_worker_loop(worker)
+        finally:
+            reset_current_worker(token)
+
+    tasks = [asyncio.create_task(_runner(w)) for w in worker_contexts]
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _run_worker_loop(worker=None) -> None:
+    """Queue worker loop, processes tasks in the request queue"""
     # Delayed imports to avoid circularity
     from api_utils.server_state import state
     from config import RESPONSE_COMPLETION_TIMEOUT
 
+    is_leader = worker is None or getattr(worker, "index", 0) == 0
     logger = state.logger
     request_queue = state.request_queue
     processing_lock = state.processing_lock
@@ -92,80 +116,81 @@ async def queue_worker() -> None:
                 logger.info("🚨 Queue Worker detected shutdown signal, exiting.")
                 break
 
-            # Clean up disconnected requests in queue
-            queue_size = request_queue.qsize()
-            if queue_size > 0:
-                checked_count = 0
-                items_to_requeue = []
-                processed_ids = set()
+            if is_leader:
+                # Clean up disconnected requests in queue
+                queue_size = request_queue.qsize()
+                if queue_size > 0:
+                    checked_count = 0
+                    items_to_requeue = []
+                    processed_ids = set()
 
-                while checked_count < queue_size and checked_count < 10:
-                    if GlobalState.IS_SHUTTING_DOWN.is_set():
-                        break
-                    try:
-                        item = request_queue.get_nowait()
-                        item_req_id = item.get("req_id", "unknown")
-                        if item_req_id in processed_ids:
-                            items_to_requeue.append(item)
-                            continue
-                        processed_ids.add(item_req_id)
+                    while checked_count < queue_size and checked_count < 10:
+                        if GlobalState.IS_SHUTTING_DOWN.is_set():
+                            break
+                        try:
+                            item = request_queue.get_nowait()
+                            item_req_id = item.get("req_id", "unknown")
+                            if item_req_id in processed_ids:
+                                items_to_requeue.append(item)
+                                continue
+                            processed_ids.add(item_req_id)
 
-                        if not item.get("cancelled", False):
-                            item_http_req = item.get("http_request")
-                            if item_http_req:
-                                try:
-                                    if not await check_client_connection(
-                                        item_req_id, item_http_req
-                                    ):
-                                        logger.info(
-                                            f"[{item_req_id}] (Worker Queue Check) Client disconnect detected."
-                                        )
-                                        item["cancelled"] = True
-                                        item_fut = item.get("result_future")
-                                        if item_fut and not item_fut.done():
-                                            item_fut.set_exception(
-                                                client_disconnected(
-                                                    item_req_id,
-                                                    "Client disconnected while queued.",
-                                                )
+                            if not item.get("cancelled", False):
+                                item_http_req = item.get("http_request")
+                                if item_http_req:
+                                    try:
+                                        if not await check_client_connection(
+                                            item_req_id, item_http_req
+                                        ):
+                                            logger.info(
+                                                f"[{item_req_id}] (Worker Queue Check) Client disconnect detected."
                                             )
-                                except Exception as e:
-                                    logger.error(
-                                        f"[{item_req_id}] (Worker Queue Check) Error: {e}"
-                                    )
+                                            item["cancelled"] = True
+                                            item_fut = item.get("result_future")
+                                            if item_fut and not item_fut.done():
+                                                item_fut.set_exception(
+                                                    client_disconnected(
+                                                        item_req_id,
+                                                        "Client disconnected while queued.",
+                                                    )
+                                                )
+                                    except Exception as e:
+                                        logger.error(
+                                            f"[{item_req_id}] (Worker Queue Check) Error: {e}"
+                                        )
 
-                        items_to_requeue.append(item)
-                        checked_count += 1
-                    except asyncio.QueueEmpty:
-                        break
+                            items_to_requeue.append(item)
+                            checked_count += 1
+                        except asyncio.QueueEmpty:
+                            break
 
-                for item in items_to_requeue:
-                    await request_queue.put(item)
+                    for item in items_to_requeue:
+                        await request_queue.put(item)
 
-            # [AUTH-ROTATION] Handle quota or rotation needs
-            if GlobalState.IS_QUOTA_EXCEEDED or GlobalState.NEEDS_ROTATION:
-                reason = (
-                    "Quota Exceeded"
-                    if GlobalState.IS_QUOTA_EXCEEDED
-                    else "Graceful Rotation Pending"
-                )
-                logger.info(f"⏸️ Pausing worker for Auth Rotation ({reason})...")
-                GlobalState.start_recovery()
-                try:
-                    current_model_id = state.current_ai_studio_model_id
-                    rotation_success = await perform_auth_rotation(
-                        target_model_id=current_model_id or ""
+                # [AUTH-ROTATION] Handle quota or rotation needs
+                if GlobalState.IS_QUOTA_EXCEEDED or GlobalState.NEEDS_ROTATION:
+                    reason = (
+                        "Quota Exceeded"
+                        if GlobalState.IS_QUOTA_EXCEEDED
+                        else "Graceful Rotation Pending"
                     )
-                    if rotation_success:
-                        GlobalState.NEEDS_ROTATION = False
-                        logger.info("✅ Auth rotation completed successfully.")
-                    else:
-                        logger.error("❌ Auth rotation failed.")
-                        await asyncio.sleep(1)
-                finally:
-                    GlobalState.finish_recovery()
-                if not rotation_success:
-                    continue
+                    logger.info(f"⏸️ Pausing worker for Auth Rotation ({reason})...")
+                    GlobalState.start_recovery()
+                    try:
+                        current_model_id = state.current_ai_studio_model_id
+                        rotation_success = await perform_auth_rotation(
+                            target_model_id=current_model_id or ""
+                        )
+                        if rotation_success:
+                            GlobalState.NEEDS_ROTATION = False
+                            logger.info("✅ Auth rotation completed successfully.")
+                        else:
+                            logger.error("❌ Auth rotation failed.")
+                            await asyncio.sleep(1)
+                    finally:
+                        GlobalState.finish_recovery()
+                    if not rotation_success:
+                        continue
 
             if GlobalState.IS_SHUTTING_DOWN.is_set():
                 break
@@ -191,7 +216,10 @@ async def queue_worker() -> None:
             http_request = request_item["http_request"]
             result_future = request_item["result_future"]
 
-            GlobalState.CURRENT_STREAM_REQ_ID = req_id
+            from api_utils import worker_context as _wc
+
+            if len(_wc.worker_contexts) <= 1:
+                GlobalState.CURRENT_STREAM_REQ_ID = req_id
             logger.info(f"[{req_id}] (Worker) Processing request dequeued.")
 
             if GlobalState.IS_QUOTA_EXCEEDED:

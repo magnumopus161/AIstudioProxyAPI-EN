@@ -96,41 +96,142 @@ def _initialize_proxy_settings():
         state.logger.info("No proxy configured for Playwright.")
 
 
+def _parse_stream_port() -> int:
+    """Return the configured base stream port (0 means disabled)."""
+    raw = get_environment_variable("STREAM_PORT")
+    if raw is None:
+        return 3120
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 3120
+
+
+def _discover_auth_profiles() -> list:
+    """Return distinct auth profile JSON paths available for workers."""
+    import glob
+    import os
+
+    env_path = os.environ.get("ACTIVE_AUTH_JSON_PATH")
+    profiles = []
+    if env_path and os.path.exists(env_path):
+        profiles.append(env_path)
+        active_dir = os.path.dirname(env_path)
+    else:
+        active_dir = os.path.join(os.getcwd(), "auth_profiles", "active")
+    for p in sorted(glob.glob(os.path.join(active_dir, "*.json"))):
+        if p not in profiles:
+            profiles.append(p)
+    return profiles
+
+
+async def _initialize_worker_contexts():
+    """Create per-worker contexts (pages/stream queues/locks)."""
+    from config.settings import NUM_WORKERS
+
+    from .worker_context import WorkerContext, worker_contexts
+
+    worker_contexts.clear()
+    parsed_port = _parse_stream_port()
+    stream_enabled = parsed_port != 0
+    base_port = parsed_port if stream_enabled else None
+    base_proxy = dict(state._PLAYWRIGHT_PROXY_SETTINGS) if state._PLAYWRIGHT_PROXY_SETTINGS else None
+
+    profiles = _discover_auth_profiles()
+    effective_workers = NUM_WORKERS
+    if profiles and effective_workers > len(profiles):
+        state.logger.warning(
+            f"NUM_WORKERS={NUM_WORKERS} exceeds available auth profiles ({len(profiles)}). "
+            f"Limiting to {len(profiles)} worker(s) to avoid concurrent quota/rate errors."
+        )
+        effective_workers = len(profiles)
+
+    for i in range(effective_workers):
+        proxy_settings = None
+        if base_proxy:
+            proxy_settings = dict(base_proxy)
+            if stream_enabled and base_port is not None:
+                proxy_settings["server"] = f"http://127.0.0.1:{base_port + i}/"
+        storage_path = profiles[i % len(profiles)] if profiles else None
+        worker_contexts.append(
+            WorkerContext(
+                index=i,
+                stream_port=(base_port + i) if base_port is not None else None,
+                proxy_settings=proxy_settings,
+            )
+        )
+        worker_contexts[-1].storage_state_path = storage_path
+    state.logger.info(f"Initialized {len(worker_contexts)} worker context(s).")
+
+
 async def _start_stream_proxy():
     stream_port_env = get_environment_variable("STREAM_PORT")
-    if stream_port_env != "0":
-        port = int(stream_port_env or 3120)
-        stream_proxy_server_env = (
-            get_environment_variable("UNIFIED_PROXY_CONFIG")
-            or get_environment_variable("HTTPS_PROXY")
-            or get_environment_variable("HTTP_PROXY")
-        )
-        state.logger.info(
-            f"Starting STREAM proxy on port {port} with upstream proxy: {stream_proxy_server_env}"
-        )
-        state.STREAM_QUEUE = multiprocessing.Queue()
-        state.STREAM_PROCESS = multiprocessing.Process(
-            target=stream.start,
-            args=(state.STREAM_QUEUE, port, stream_proxy_server_env),
-        )
-        state.STREAM_PROCESS.start()
-        state.logger.info("STREAM proxy process started. Waiting for 'READY' signal...")
+    if stream_port_env == "0":
+        return
 
-        try:
-            ready_signal = await asyncio.to_thread(state.STREAM_QUEUE.get, timeout=60)
-            if ready_signal == "READY":
-                state.logger.info(
-                    "[SUCCESS] Received 'READY' signal from STREAM proxy."
-                )
-            else:
-                state.logger.warning(
-                    f"Received unexpected signal from proxy: {ready_signal}"
-                )
-        except queue.Empty:
-            state.logger.error(
-                "[ERROR] Timed out waiting for STREAM proxy to become ready. Startup will likely fail."
+    from .worker_context import worker_contexts
+
+    stream_proxy_server_env = (
+        get_environment_variable("UNIFIED_PROXY_CONFIG")
+        or get_environment_variable("HTTPS_PROXY")
+        or get_environment_variable("HTTP_PROXY")
+    )
+    base_port = _parse_stream_port()
+
+    targets = []
+    if worker_contexts:
+        for worker in worker_contexts:
+            port = worker.stream_port or (base_port + worker.index)
+            targets.append((worker, port))
+    else:
+        # Compatibility path for direct calls without worker contexts
+        targets.append((None, base_port))
+
+    started = []
+    try:
+        for worker, port in targets:
+            state.logger.info(
+                f"Starting STREAM proxy on port {port} with upstream proxy: {stream_proxy_server_env}"
             )
-            raise RuntimeError("STREAM proxy failed to start in time.")
+            stream_queue = multiprocessing.Queue()
+            stream_process = multiprocessing.Process(
+                target=stream.start,
+                args=(stream_queue, port, stream_proxy_server_env),
+            )
+            stream_process.start()
+            started.append((worker, stream_queue, stream_process))
+            if worker is not None:
+                worker.stream_queue = stream_queue
+                worker.stream_process = stream_process
+            else:
+                state.STREAM_QUEUE = stream_queue
+                state.STREAM_PROCESS = stream_process
+
+        for worker, stream_queue, _ in started:
+            state.logger.info(
+                "STREAM proxy process started. Waiting for 'READY' signal..."
+            )
+            try:
+                ready_signal = await asyncio.to_thread(stream_queue.get, timeout=60)
+                if ready_signal == "READY":
+                    state.logger.info(
+                        "[SUCCESS] Received 'READY' signal from STREAM proxy."
+                    )
+                else:
+                    state.logger.warning(
+                        f"Received unexpected signal from proxy: {ready_signal}"
+                    )
+            except queue.Empty:
+                state.logger.error(
+                    "[ERROR] Timed out waiting for STREAM proxy to become ready. Startup will likely fail."
+                )
+                raise RuntimeError("STREAM proxy failed to start in time.")
+    finally:
+        # Keep base state pointing at worker 0 for health/status endpoints
+        if started and worker_contexts:
+            w0, q0, p0 = started[0]
+            state._STREAM_QUEUE = q0
+            state._STREAM_PROCESS = p0
 
 
 async def _initialize_browser_and_page():
@@ -155,18 +256,65 @@ async def _initialize_browser_and_page():
         state.is_browser_connected = True
         state.logger.info(f"Connected to browser: {state.browser_instance.version}")
 
-        state.page_instance, state.is_page_ready = await _initialize_page_logic(
-            state.browser_instance
+        from .worker_context import (
+            reset_current_worker,
+            set_current_worker,
+            worker_contexts,
         )
-        if state.is_page_ready:
-            await _handle_initial_model_state_and_storage(state.page_instance)
-            await enable_temporary_chat_mode(state.page_instance)
-            state.logger.info("Page initialized successfully.")
+
+        if worker_contexts:
+            all_ready = True
+            for worker in worker_contexts:
+                token = set_current_worker(worker)
+                try:
+                    state.logger.info(
+                        f"[Worker {worker.index}] Initializing page..."
+                    )
+                    init_kwargs = {}
+                    if getattr(worker, "storage_state_path", None):
+                        init_kwargs["storage_state_path"] = worker.storage_state_path
+                    page, ready = await _initialize_page_logic(
+                        state.browser_instance, **init_kwargs
+                    )
+                    if ready:
+                        await _handle_initial_model_state_and_storage(page)
+                        await enable_temporary_chat_mode(page)
+                        worker.page = page
+                        worker.is_page_ready = True
+                        worker.model_id = state.current_ai_studio_model_id
+                        state.logger.info(
+                            f"[Worker {worker.index}] Page initialized successfully."
+                        )
+                    else:
+                        state.logger.error(
+                            f"[Worker {worker.index}] Page initialization failed."
+                        )
+                        worker.page = None
+                        worker.is_page_ready = False
+                        worker.model_id = None
+                        all_ready = False
+                finally:
+                    reset_current_worker(token)
+
+            state._page_instance = worker_contexts[0].page
+            state._current_ai_studio_model_id = worker_contexts[0].model_id
+            state._current_auth_profile_path = (
+                worker_contexts[0].current_auth_profile_path
+            )
+            state.is_page_ready = all_ready
         else:
-            state.logger.error("Page initialization failed.")
-            state.page_instance = None
-            state.is_page_ready = False
-            state.current_ai_studio_model_id = None
+            state.page_instance, state.is_page_ready = await _initialize_page_logic(
+                state.browser_instance
+            )
+            if state.is_page_ready:
+                await _handle_initial_model_state_and_storage(state.page_instance)
+                await enable_temporary_chat_mode(state.page_instance)
+                state.logger.info("Page initialized successfully.")
+            else:
+                state.logger.error("Page initialization failed.")
+                state.page_instance = None
+                state.is_page_ready = False
+                state.current_ai_studio_model_id = None
 
     if not state.model_list_fetch_event.is_set():
         state.model_list_fetch_event.set()
@@ -189,25 +337,41 @@ async def _shutdown_resources():
 
     state.should_exit = True
 
-    if state.STREAM_PROCESS:
+    from .worker_context import worker_contexts
+
+    stream_pairs = []
+    if worker_contexts:
+        for w in worker_contexts:
+            stream_pairs.append((w.stream_process, w.stream_queue, w))
+    else:
+        stream_pairs.append((state.STREAM_PROCESS, state.STREAM_QUEUE, None))
+
+    for proc, q, worker in stream_pairs:
+        if not proc and not q:
+            continue
         try:
-            state.STREAM_PROCESS.terminate()
-            state.STREAM_PROCESS.join(timeout=3)
-            if state.STREAM_PROCESS.is_alive():
-                logger.warning("STREAM proxy did not terminate, killing...")
-                state.STREAM_PROCESS.kill()
-                state.STREAM_PROCESS.join(timeout=1)
+            if proc:
+                proc.terminate()
+                proc.join(timeout=3)
+                if proc.is_alive():
+                    logger.warning("STREAM proxy did not terminate, killing...")
+                    proc.kill()
+                    proc.join(timeout=1)
         except Exception as e:
             logger.error(f"Error terminating STREAM proxy: {e}")
         finally:
-            if state.STREAM_QUEUE:
+            if q:
                 try:
-                    state.STREAM_QUEUE.close()
-                    state.STREAM_QUEUE.join_thread()
+                    q.close()
+                    q.join_thread()
                 except Exception:
                     pass
-            state.STREAM_PROCESS = None
-            state.STREAM_QUEUE = None
+            if worker is not None:
+                worker.stream_process = None
+                worker.stream_queue = None
+            else:
+                state._STREAM_PROCESS = None
+                state._STREAM_QUEUE = None
             logger.info("STREAM proxy terminated.")
 
     if state.worker_task and not state.worker_task.done():
@@ -225,7 +389,28 @@ async def _shutdown_resources():
         finally:
             state.worker_task = None
 
-    if state.page_instance:
+    from .worker_context import reset_current_worker, set_current_worker
+
+    if worker_contexts:
+        for w in worker_contexts:
+            if not w.page:
+                continue
+            token = set_current_worker(w)
+            try:
+                await _close_page_logic()
+            except asyncio.CancelledError:
+                logger.debug("Page closure cancelled (CancelledError).")
+            except Exception as e:
+                logger.error(f"Error during page closure: {e}")
+            finally:
+                w.page = None
+                w.is_page_ready = False
+                reset_current_worker(token)
+        state._page_instance = None
+        state.is_page_ready = False
+        state._STREAM_PROCESS = None
+        state._STREAM_QUEUE = None
+    elif state.page_instance:
         try:
             await _close_page_logic()
         except asyncio.CancelledError:
@@ -261,6 +446,8 @@ async def _shutdown_resources():
             state.playwright_manager = None
             state.is_playwright_ready = False
 
+    worker_contexts.clear()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -280,6 +467,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting AI Studio Proxy Server...")
 
     try:
+        await _initialize_worker_contexts()
         await _start_stream_proxy()
         await _initialize_browser_and_page()
 
@@ -350,6 +538,12 @@ async def lifespan(app: FastAPI):
         try:
             await _shutdown_resources()
         finally:
+            try:
+                from .worker_context import worker_contexts
+
+                worker_contexts.clear()
+            except Exception:
+                pass
             restore_original_streams(initial_stdout, initial_stderr)
             restore_original_streams(*original_streams)
             logger.info("Server shut down.")

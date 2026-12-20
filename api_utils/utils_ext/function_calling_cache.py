@@ -66,6 +66,7 @@ class FunctionCallingCache:
     """
 
     _instance: Optional["FunctionCallingCache"] = None
+    _instances: Dict[int, "FunctionCallingCache"] = {}
 
     def __init__(self, logger: Optional[logging.Logger] = None):
         """Initialize the cache.
@@ -85,22 +86,37 @@ class FunctionCallingCache:
     def get_instance(
         cls, logger: Optional[logging.Logger] = None
     ) -> "FunctionCallingCache":
-        """Get or create the singleton instance.
+        """Get or create the cache instance for the current worker.
 
         Args:
             logger: Optional logger instance.
 
         Returns:
-            The singleton FunctionCallingCache instance.
+            The FunctionCallingCache instance for the active worker (or the
+            default instance when no worker context is active).
         """
-        if cls._instance is None:
-            cls._instance = cls(logger)
-        return cls._instance
+        key = -1
+        try:
+            from api_utils.worker_context import get_current_worker
+
+            worker = get_current_worker()
+            if worker is not None:
+                key = worker.index
+        except Exception:
+            pass
+        inst = cls._instances.get(key)
+        if inst is None:
+            inst = cls(logger)
+            cls._instances[key] = inst
+        if key == -1:
+            cls._instance = inst
+        return inst
 
     @classmethod
     def reset_instance(cls) -> None:
         """Reset the singleton instance (useful for testing)."""
         cls._instance = None
+        cls._instances.clear()
 
     def compute_tools_digest(self, tools: List[Dict[str, Any]]) -> str:
         """Compute SHA256 digest of tool definitions for change detection.

@@ -178,6 +178,11 @@ FUNCTION_CALLING_CACHE_ENABLED = get_boolean_env("FUNCTION_CALLING_CACHE_ENABLED
 # Cache is automatically invalidated on model switch or new chat
 FUNCTION_CALLING_CACHE_TTL = get_int_env("FUNCTION_CALLING_CACHE_TTL", 0)
 
+# --- Worker Pool Configuration ---
+# Number of parallel browser pages/workers handling requests concurrently.
+# Each worker uses its own browser context, stream proxy port and state.
+NUM_WORKERS = max(1, min(4, get_int_env("NUM_WORKERS", 1)))
+
 # --- New Function Calling Configuration (FC Improvements) ---
 # Add thoughtSignature to functionCall parts for Gemini 3 compatibility
 # Reference: ADR-002-thoughtSignature-support.md

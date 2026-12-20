@@ -105,7 +105,11 @@ class FunctionCallingOrchestrator:
         self._config = FunctionCallingConfig.from_settings()
         self._schema_converter = SchemaConverter()
         self._response_formatter = ResponseFormatter()
-        self._cache = FunctionCallingCache.get_instance(self.logger)
+
+    @property
+    def _cache(self) -> FunctionCallingCache:
+        # Resolve per active worker context on each access
+        return FunctionCallingCache.get_instance(self.logger)
 
     @property
     def config(self) -> FunctionCallingConfig:

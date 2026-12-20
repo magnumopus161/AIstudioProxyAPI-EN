@@ -133,6 +133,7 @@ async def gen_sse_from_aux_stream(
     silence_threshold: float = 60.0,
     page: Optional[AsyncPage] = None,
     stream_state: Optional[Dict[str, Any]] = None,
+    stream_queue: Optional[Any] = None,
 ) -> AsyncGenerator[str, None]:
     """Auxiliary stream queue -> OpenAI compatible SSE generator."""
     logger = logging.getLogger("AIStudioProxyServer")
@@ -159,6 +160,7 @@ async def gen_sse_from_aux_stream(
             page=page,
             check_client_disconnected=check_client_disconnected,
             enable_silence_detection=True,
+            stream_queue=stream_queue,
         ):
             data_receiving = True
 
