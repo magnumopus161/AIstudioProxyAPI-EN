@@ -126,11 +126,23 @@ class PageController(
         self.logger.info(f"[{self.req_id}] Clearing chat history...")
 
         btn = self.page.locator(CLEAR_CHAT_BUTTON_SELECTOR)
-        if await btn.is_enabled(timeout=5000):
-            await btn.click(timeout=CLICK_TIMEOUT_MS)
+        if await btn.count() == 0:
+            return
+        if await btn.is_enabled(timeout=2000):
+            try:
+                await btn.evaluate("el => el.click()")
+            except Exception:
+                await btn.click(timeout=CLICK_TIMEOUT_MS)
             confirm = self.page.locator(CLEAR_CHAT_CONFIRM_BUTTON_SELECTOR)
-            if await confirm.is_visible(timeout=2000):
-                await confirm.click(timeout=CLICK_TIMEOUT_MS)
+            if await confirm.count() > 0:
+                try:
+                    if await confirm.first.is_visible(timeout=500):
+                        try:
+                            await confirm.first.evaluate("el => el.click()")
+                        except Exception:
+                            await confirm.first.click(timeout=CLICK_TIMEOUT_MS)
+                except Exception:
+                    pass
             await enable_temporary_chat_mode(self.page)
 
     async def submit_prompt(
