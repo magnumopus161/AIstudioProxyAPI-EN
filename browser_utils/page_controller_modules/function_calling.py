@@ -326,8 +326,19 @@ class FunctionCallingController(BaseController):
         )
 
         start_time = time.perf_counter()
+        dialog = self.page.locator(FUNCTION_DECLARATIONS_DIALOG_SELECTOR)
 
         try:
+            # Dialog may still be open from a previous failed attempt
+            if await dialog.count() > 0 and await dialog.first.is_visible(
+                timeout=500
+            ):
+                if FUNCTION_CALLING_DEBUG:
+                    self.logger.debug(
+                        f"[{self.req_id}] [FC:UI] Dialog already open, reusing"
+                    )
+                return True
+
             # Find and click the edit button
             edit_button = self.page.locator(FUNCTION_DECLARATIONS_EDIT_BUTTON_SELECTOR)
 
@@ -344,7 +355,6 @@ class FunctionCallingController(BaseController):
             await edit_button.first.click(timeout=CLICK_TIMEOUT_MS)
 
             # Wait for dialog to appear
-            dialog = self.page.locator(FUNCTION_DECLARATIONS_DIALOG_SELECTOR)
             await expect_async(dialog.first).to_be_visible(
                 timeout=SELECTOR_VISIBILITY_TIMEOUT_MS
             )
@@ -371,6 +381,21 @@ class FunctionCallingController(BaseController):
                 self.logger.error(
                     f"[{self.req_id}] [FC:UI] Failed to open function declarations dialog: {e}"
                 )
+            # Close any dialog/backdrop left open so it does not block submit
+            try:
+                if await dialog.count() > 0 and await dialog.first.is_visible(
+                    timeout=300
+                ):
+                    close_btn = self.page.locator(
+                        FUNCTION_DECLARATIONS_CLOSE_BUTTON_SELECTOR
+                    )
+                    if await close_btn.count() > 0:
+                        await close_btn.first.click(timeout=CLICK_TIMEOUT_MS)
+                    else:
+                        await self.page.keyboard.press("Escape")
+                    await asyncio.sleep(0.2)
+            except Exception:
+                pass
             from browser_utils.operations import save_error_snapshot
 
             await save_error_snapshot(f"function_dialog_open_error_{self.req_id}")

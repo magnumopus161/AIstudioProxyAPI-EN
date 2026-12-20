@@ -371,6 +371,44 @@ class ChatController(BaseController):
                         pass
                 else:
                     break
+
+            # 3. Close/dismiss leftover dialog overlays (e.g. function declarations)
+            try:
+                dialogs = self.page.locator("mat-dialog-container, mat-mdc-dialog-container")
+                if await dialogs.count() > 0 and await dialogs.first.is_visible(
+                    timeout=200
+                ):
+                    close_btn = dialogs.first.locator(
+                        'button.close-button, button[aria-label="close" i], button[aria-label="Close"]'
+                    )
+                    if await close_btn.count() > 0:
+                        await close_btn.first.click(timeout=1000)
+                        await asyncio.sleep(0.2)
+                    else:
+                        await self.page.keyboard.press("Escape")
+                        await asyncio.sleep(0.2)
+                remaining = await self.page.locator(
+                    "div.cdk-overlay-backdrop.dialog-backdrop-blur-overlay.cdk-overlay-backdrop-showing, div.cdk-overlay-backdrop.cdk-overlay-backdrop-showing"
+                ).count()
+                if remaining > 0:
+                    removed = await self.page.evaluate(
+                        """() => {
+                        const els = document.querySelectorAll(
+                            '.cdk-overlay-backdrop.cdk-overlay-backdrop-showing, .cdk-overlay-popover'
+                        );
+                        els.forEach(el => el.remove());
+                        return els.length;
+                    }"""
+                    )
+                    self.logger.debug(
+                        f"[{self.req_id}] Removed {removed} leftover overlay element(s)"
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e_dialog:
+                self.logger.debug(
+                    f"[{self.req_id}] Dialog cleanup skipped: {e_dialog}"
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
