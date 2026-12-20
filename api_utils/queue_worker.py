@@ -219,15 +219,15 @@ async def queue_worker() -> None:
                 request_queue.task_done()
                 continue
 
-            # Streaming delay
+            # Streaming delay (only a tiny gap; stream queue is cleared per request)
             current_time = time.time()
             if (
                 was_last_request_streaming
                 and is_streaming_request
-                and (current_time - last_request_completion_time < 1.0)
+                and (current_time - last_request_completion_time < 0.1)
             ):
                 await asyncio.sleep(
-                    max(0.5, 1.0 - (current_time - last_request_completion_time))
+                    max(0.05, 0.1 - (current_time - last_request_completion_time))
                 )
 
             # Wait for lock
