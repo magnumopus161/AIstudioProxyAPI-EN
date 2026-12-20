@@ -376,7 +376,41 @@ class PageController(
         from config.selectors import FINAL_RESPONSE_SELECTOR
 
         elem = self.page.locator(FINAL_RESPONSE_SELECTOR).last
-        return await elem.inner_text() if await elem.count() > 0 else ""
+        if await elem.count() > 0:
+            text = await elem.inner_text()
+            if text and text.strip():
+                return text
+
+        try:
+            text = await self.page.evaluate(
+                """() => {
+                const selectors = [
+                    'ms-chat-turn .chat-turn-container.model',
+                    'ms-chat-turn .chat-turn-container',
+                    'ms-chat-turn'
+                ];
+                let turn = null;
+                for (const sel of selectors) {
+                    const turns = document.querySelectorAll(sel);
+                    if (turns.length) { turn = turns[turns.length - 1]; break; }
+                }
+                if (!turn) return '';
+                const clone = turn.cloneNode(true);
+                clone.querySelectorAll(
+                    'ms-thought-accordion, ms-thought-chunk, [data-testid*="thinking"], [data-testid*="reasoning"]'
+                ).forEach(e => e.remove());
+                const nodes = clone.querySelectorAll(
+                    'ms-cmark-node.cmark-node, ms-text-chunk'
+                );
+                if (nodes.length) {
+                    return Array.from(nodes).map(n => n.innerText || '').join('\\n').trim();
+                }
+                return (clone.innerText || '').trim();
+            }"""
+            )
+            return text or ""
+        except Exception:
+            return ""
 
     async def _extract_complete_response_content(self) -> str:
         """Extract complete response content."""

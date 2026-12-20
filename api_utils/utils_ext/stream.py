@@ -329,7 +329,7 @@ async def use_stream_response(
                                 break
                             # Only retry if we haven't found functions and body is also empty
                             # (indicates potential race condition with UI rendering)
-                            if accumulated_body:
+                            if accumulated_body or dom_text:
                                 break  # We have body text, no need to wait for functions
                             await asyncio.sleep(0.3)
 
