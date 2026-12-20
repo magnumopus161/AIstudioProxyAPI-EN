@@ -215,9 +215,42 @@ class PageController(
                         if hasattr(self, "_dismiss_tooltip_overlays"):
                             await self._dismiss_tooltip_overlays()
 
-                        await submit.first.click(timeout=5000)
-                        button_clicked = True
-                        self.logger.info(f"[{self.req_id}] Submit button clicked.")
+                        clicked_via_js = False
+                        if hasattr(self, "_js_click_submit_button"):
+                            try:
+                                js_ok = await self._js_click_submit_button(
+                                    submit.first
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                js_ok = False
+                            if js_ok:
+                                for _ in range(20):
+                                    await asyncio.sleep(0.05)
+                                    try:
+                                        cur = await textarea.input_value(timeout=300)
+                                        if not (cur or "").strip():
+                                            clicked_via_js = True
+                                            break
+                                        ad = await submit.first.get_attribute(
+                                            "aria-disabled", timeout=300
+                                        )
+                                        if ad == "true":
+                                            clicked_via_js = True
+                                            break
+                                    except Exception:
+                                        clicked_via_js = True
+                                        break
+                        if clicked_via_js:
+                            button_clicked = True
+                            self.logger.info(
+                                f"[{self.req_id}] Submit button clicked (JS)."
+                            )
+                        else:
+                            await submit.first.click(timeout=5000)
+                            button_clicked = True
+                            self.logger.info(f"[{self.req_id}] Submit button clicked.")
                         await check_quota_limit(self.page, self.req_id)
                     except QuotaExceededError:
                         raise
