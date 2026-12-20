@@ -31,7 +31,9 @@ SUBMIT_BUTTON_SELECTOR = (
     'button[aria-label="Run"].run-button, '
     'ms-run-button button[type="submit"].run-button, '
     'ms-prompt-box ms-run-button button[aria-label="Run"], '
-    'ms-prompt-box button[aria-label="Run"][type="submit"]'
+    'ms-prompt-box button[aria-label="Run"][type="submit"], '
+    # New UI: run button has no type="submit"
+    'ms-run-button button'
 )
 
 REGENERATE_BUTTON_SELECTOR = 'button[aria-label="Regenerate draft"], button[aria-label="Regenerate response"], [data-testid*="regenerate"]'
@@ -76,7 +78,9 @@ COPY_MARKDOWN_BUTTON_SELECTOR_ALT = 'div[role="menu"] button:has-text("Copy Mark
 
 # --- Settings Selectors ---
 MAX_OUTPUT_TOKENS_SELECTOR = 'input[aria-label="Maximum output tokens"]'
-STOP_SEQUENCE_INPUT_SELECTOR = 'input[aria-label="Add stop token"]'
+STOP_SEQUENCE_INPUT_SELECTOR = (
+    'input[aria-label="Add stop token"], input[aria-label="Add stop sequence"]'
+)
 MAT_CHIP_REMOVE_BUTTON_SELECTOR = 'mat-chip button.remove-button[aria-label*="Remove"]'
 TOP_P_INPUT_SELECTOR = (
     'ms-slider input[type="number"][max="1"], '

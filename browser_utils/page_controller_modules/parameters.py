@@ -136,8 +136,15 @@ class ParameterController(BaseController):
 
             temp_input_locator = self.page.locator(TEMPERATURE_INPUT_SELECTOR)
 
+            if await temp_input_locator.count() == 0:
+                self.logger.debug(
+                    "[Param] Temperature input not found on page, skipping"
+                )
+                page_params_cache["temperature"] = clamped_temp
+                return
+
             try:
-                await expect_async(temp_input_locator).to_be_visible(timeout=5000)
+                await expect_async(temp_input_locator).to_be_visible(timeout=1500)
                 await self._check_disconnect(
                     check_client_disconnected,
                     "Temperature adjustment - after input visible",
@@ -264,7 +271,7 @@ class ParameterController(BaseController):
             max_tokens_input_locator = self.page.locator(MAX_OUTPUT_TOKENS_SELECTOR)
 
             try:
-                await expect_async(max_tokens_input_locator).to_be_visible(timeout=5000)
+                await expect_async(max_tokens_input_locator).to_be_visible(timeout=1500)
                 await self._check_disconnect(
                     check_client_disconnected,
                     "Max Tokens adjustment - after input visible",
@@ -396,6 +403,13 @@ class ParameterController(BaseController):
 
             stop_input_locator = self.page.locator(STOP_SEQUENCE_INPUT_SELECTOR)
 
+            if await stop_input_locator.count() == 0 and not current_page_stops:
+                self.logger.debug(
+                    "[Param] Stop sequences input not found on page, skipping"
+                )
+                page_params_cache["stop_sequences"] = normalized_requested_stops
+                return
+
             # Calculate delta
             to_add = normalized_requested_stops - current_page_stops
             to_remove = current_page_stops - normalized_requested_stops
@@ -421,7 +435,7 @@ class ParameterController(BaseController):
 
                 # 2. Add missing sequences
                 if to_add:
-                    await expect_async(stop_input_locator).to_be_visible(timeout=5000)
+                    await expect_async(stop_input_locator).to_be_visible(timeout=1500)
                     for seq in to_add:
                         await self._check_disconnect(
                             check_client_disconnected, f"Adding stop: {seq}"
@@ -468,8 +482,11 @@ class ParameterController(BaseController):
             )
 
         top_p_input_locator = self.page.locator(TOP_P_INPUT_SELECTOR)
+        if await top_p_input_locator.count() == 0:
+            self.logger.debug("[Param] Top P input not found on page, skipping")
+            return
         try:
-            await expect_async(top_p_input_locator).to_be_visible(timeout=5000)
+            await expect_async(top_p_input_locator).to_be_visible(timeout=1500)
             await self._check_disconnect(
                 check_client_disconnected, "Top P adjustment - after input visible"
             )
@@ -524,7 +541,12 @@ class ParameterController(BaseController):
             collapse_tools_locator = self.page.locator(
                 'button[aria-label="Expand or collapse tools"]'
             )
-            await expect_async(collapse_tools_locator).to_be_visible(timeout=5000)
+            if await collapse_tools_locator.count() == 0:
+                self.logger.debug(
+                    "[Param] Tools panel toggle not found on page, skipping"
+                )
+                return
+            await expect_async(collapse_tools_locator).to_be_visible(timeout=1500)
 
             grandparent_locator = collapse_tools_locator.locator("xpath=../..")
             class_string = await grandparent_locator.get_attribute(
@@ -648,7 +670,7 @@ class ParameterController(BaseController):
 
         try:
             toggle_locator = self.page.locator(toggle_selector)
-            await expect_async(toggle_locator).to_be_visible(timeout=5000)
+            await expect_async(toggle_locator).to_be_visible(timeout=1500)
             await self._check_disconnect(
                 check_client_disconnected, "Google Search toggle visible"
             )

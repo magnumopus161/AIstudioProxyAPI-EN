@@ -354,11 +354,19 @@ async def queue_worker() -> None:
                                 client_disco_checker("Post-stream check")
                                 await asyncio.sleep(0.5)
                                 client_disco_checker("Post-sleep check")
-                                if await submit_btn_loc.is_enabled(timeout=2000):
-                                    await submit_btn_loc.click(timeout=5000, force=True)
-                                await expect_async(submit_btn_loc).to_be_disabled(
-                                    timeout=10000
-                                )
+                                btn = submit_btn_loc.first
+                                if await btn.count() > 0:
+                                    aria_disabled = await btn.get_attribute(
+                                        "aria-disabled"
+                                    )
+                                    if (
+                                        await btn.is_enabled(timeout=2000)
+                                        and aria_disabled != "true"
+                                    ):
+                                        await btn.click(timeout=5000, force=True)
+                                        await expect_async(btn).to_be_disabled(
+                                            timeout=10000
+                                        )
                             except ClientDisconnectedError:
                                 pass
                             except Exception:

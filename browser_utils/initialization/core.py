@@ -570,7 +570,11 @@ async def enable_temporary_chat_mode(page: AsyncPage) -> None:  # pragma: no cov
             'button[aria-label="Temporary chat toggle"]'
         )
 
-        await incognito_button_locator.wait_for(state="visible", timeout=10000)
+        if await incognito_button_locator.count() == 0:
+            logger.debug("[UI] Temporary chat toggle not found, skipping")
+            return
+
+        await incognito_button_locator.wait_for(state="visible", timeout=2000)
 
         button_classes = await incognito_button_locator.get_attribute("class")
 

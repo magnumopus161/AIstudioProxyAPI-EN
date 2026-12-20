@@ -169,11 +169,28 @@ class PageController(
                 button_clicked = False
                 is_btn_enabled = False
                 try:
-                    await expect_async(submit).to_be_enabled(timeout=10000)
-                    is_btn_enabled = True
-                except Exception:
+                    await expect_async(submit.first).to_be_attached(timeout=5000)
+                    deadline = asyncio.get_event_loop().time() + 5.0
+                    while True:
+                        aria_disabled = await submit.first.get_attribute(
+                            "aria-disabled"
+                        )
+                        if (
+                            await submit.first.is_enabled()
+                            and aria_disabled != "true"
+                        ):
+                            is_btn_enabled = True
+                            break
+                        if asyncio.get_event_loop().time() >= deadline:
+                            break
+                        await asyncio.sleep(0.1)
+                    if not is_btn_enabled:
+                        self.logger.warning(
+                            f"[{self.req_id}] Submit button still disabled after wait, trying keyboard fallback."
+                        )
+                except Exception as btn_err:
                     self.logger.warning(
-                        f"[{self.req_id}] Submit button not enabled within timeout, trying keyboard fallback."
+                        f"[{self.req_id}] Submit button not available ({btn_err}), trying keyboard fallback."
                     )
 
                 await self._check_disconnect(
@@ -188,7 +205,7 @@ class PageController(
                         if hasattr(self, "_dismiss_tooltip_overlays"):
                             await self._dismiss_tooltip_overlays()
 
-                        await submit.click(timeout=5000)
+                        await submit.first.click(timeout=5000)
                         button_clicked = True
                         self.logger.info(f"[{self.req_id}] Submit button clicked.")
                         await check_quota_limit(self.page, self.req_id)
