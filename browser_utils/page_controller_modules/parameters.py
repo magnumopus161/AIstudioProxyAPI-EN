@@ -687,6 +687,11 @@ class ParameterController(BaseController):
 
         try:
             toggle_locator = self.page.locator(toggle_selector)
+            if await toggle_locator.count() == 0:
+                self.logger.debug(
+                    "[Param] Google Search toggle not found on page, skipping"
+                )
+                return
             await expect_async(toggle_locator).to_be_visible(timeout=1500)
             await self._check_disconnect(
                 check_client_disconnected, "Google Search toggle visible"
