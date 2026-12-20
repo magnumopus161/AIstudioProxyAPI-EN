@@ -277,6 +277,8 @@ FUNCTION_DECLARATIONS_TEXTAREA_SELECTOR = (
 
 # Save button in the function declarations modal
 FUNCTION_DECLARATIONS_SAVE_BUTTON_SELECTOR = (
+    'button[data-test-id="save-function-declarations-button"], '
+    'mat-mdc-dialog-container button[data-test-id="save-function-declarations-button"], '
     'mat-dialog-container button[aria-label="Save the current function declarations"], '
     'mat-mdc-dialog-container button[aria-label="Save the current function declarations"], '
     'mat-dialog-container button:has-text("Save"), '
@@ -293,8 +295,8 @@ FUNCTION_DECLARATIONS_RESET_BUTTON_SELECTOR = (
 
 # Close/Cancel button in the function declarations modal (typically an X or Cancel button)
 FUNCTION_DECLARATIONS_CLOSE_BUTTON_SELECTOR = (
-    'mat-dialog-container button[aria-label="Close"], '
-    'mat-mdc-dialog-container button[aria-label="Close"], '
+    'mat-dialog-container button[aria-label="close" i], '
+    'mat-mdc-dialog-container button[aria-label="close" i], '
     "mat-dialog-container button.close-button, "
     "mat-mdc-dialog-container button.close-button, "
     'mat-dialog-container button:has-text("Cancel"), '

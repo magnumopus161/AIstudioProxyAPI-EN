@@ -565,37 +565,54 @@ class FunctionCallingController(BaseController):
         try:
             # Find and click save button
             save_button = self.page.locator(FUNCTION_DECLARATIONS_SAVE_BUTTON_SELECTOR)
+            clicked = False
+            last_err: Optional[Exception] = None
+            for mode in ("click", "js"):
+                try:
+                    if mode == "click":
+                        await expect_async(save_button.first).to_be_visible(
+                            timeout=FUNCTION_CALLING_UI_TIMEOUT
+                        )
+                        await save_button.first.click(timeout=CLICK_TIMEOUT_MS)
+                    else:
+                        await save_button.first.evaluate("el => el.click()")
+                    clicked = True
+                    break
+                except Exception as click_err:
+                    last_err = click_err
+            if not clicked:
+                raise last_err or RuntimeError("Save button not clickable")
 
-            await expect_async(save_button.first).to_be_visible(
-                timeout=FUNCTION_CALLING_UI_TIMEOUT
-            )
-
-            await save_button.first.click(timeout=CLICK_TIMEOUT_MS)
-
-            # Wait for dialog to close
-            await asyncio.sleep(0.5)
-
-            # Verify dialog is closed
+            # Wait for dialog to close (poll instead of failing on transient state)
             dialog = self.page.locator(FUNCTION_DECLARATIONS_DIALOG_SELECTOR)
+            for _ in range(15):
+                await asyncio.sleep(0.2)
+                try:
+                    if await dialog.count() == 0 or not await dialog.first.is_visible(
+                        timeout=200
+                    ):
+                        if FUNCTION_CALLING_DEBUG:
+                            self.logger.debug(
+                                f"[{self.req_id}] UI: Dialog closed successfully"
+                            )
+                        return True
+                except Exception:
+                    return True
+
+            # Still visible: best-effort close (do not fail the request)
             try:
-                await expect_async(dialog.first).not_to_be_visible(timeout=3000)
-                if FUNCTION_CALLING_DEBUG:
-                    self.logger.debug(f"[{self.req_id}] UI: Dialog closed successfully")
-                return True
-            except Exception:
-                # Dialog might still be open, try close button
-                if FUNCTION_CALLING_DEBUG:
-                    self.logger.debug(
-                        f"[{self.req_id}] UI: Dialog still visible, trying close button"
-                    )
+                await self.page.keyboard.press("Escape")
+                await asyncio.sleep(0.2)
                 close_button = self.page.locator(
                     FUNCTION_DECLARATIONS_CLOSE_BUTTON_SELECTOR
                 )
-                if await close_button.count() > 0:
-                    await close_button.first.click(timeout=CLICK_TIMEOUT_MS)
-                    await asyncio.sleep(0.3)
-
-                return True
+                if await close_button.count() > 0 and await dialog.first.is_visible(
+                    timeout=200
+                ):
+                    await close_button.first.click(timeout=1500)
+            except Exception:
+                pass
+            return True
 
         except asyncio.CancelledError:
             raise
@@ -604,9 +621,11 @@ class FunctionCallingController(BaseController):
         except Exception as e:
             if FUNCTION_CALLING_DEBUG:
                 self.logger.error(f"[{self.req_id}] UI: Error saving declarations: {e}")
-            from browser_utils.operations import save_error_snapshot
+            if getattr(self, "_fc_dialog_snapshot_req_id", None) != self.req_id:
+                self._fc_dialog_snapshot_req_id = self.req_id
+                from browser_utils.operations import save_error_snapshot
 
-            await save_error_snapshot(f"function_save_error_{self.req_id}")
+                await save_error_snapshot(f"function_save_error_{self.req_id}")
             return False
 
     async def set_function_declarations(
