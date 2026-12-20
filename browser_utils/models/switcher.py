@@ -164,30 +164,40 @@ async def switch_ai_studio_model(page: AsyncPage, model_id: str, req_id: str) ->
                         'button[aria-label="Temporary chat toggle"]'
                     )
 
-                    await incognito_button_locator.wait_for(
-                        state="visible", timeout=5000
-                    )
-
-                    button_classes = await incognito_button_locator.get_attribute(
-                        "class"
-                    )
-
-                    if button_classes and "ms-button-active" in button_classes:
-                        logger.debug("[Model] Temporary chat mode already active")
+                    if await incognito_button_locator.count() == 0:
+                        logger.debug(
+                            "[Model] Temporary chat toggle not found, skipping"
+                        )
                     else:
-                        logger.debug("[Model] Clicking to open temporary chat mode...")
-                        await incognito_button_locator.click(timeout=3000)
-                        await asyncio.sleep(0.5)
+                        await incognito_button_locator.wait_for(
+                            state="visible", timeout=1500
+                        )
 
-                        updated_classes = await incognito_button_locator.get_attribute(
+                        button_classes = await incognito_button_locator.get_attribute(
                             "class"
                         )
-                        if updated_classes and "ms-button-active" in updated_classes:
-                            logger.debug("[Model] Temporary chat mode enabled")
+
+                        if button_classes and "ms-button-active" in button_classes:
+                            logger.debug("[Model] Temporary chat mode already active")
                         else:
-                            logger.warning(
-                                "Temporary chat mode state verification failed after click, may not have opened successfully."
+                            logger.debug(
+                                "[Model] Clicking to open temporary chat mode..."
                             )
+                            await incognito_button_locator.click(timeout=3000)
+                            await asyncio.sleep(0.5)
+
+                            updated_classes = await incognito_button_locator.get_attribute(
+                                "class"
+                            )
+                            if (
+                                updated_classes
+                                and "ms-button-active" in updated_classes
+                            ):
+                                logger.debug("[Model] Temporary chat mode enabled")
+                            else:
+                                logger.warning(
+                                    "Temporary chat mode state verification failed after click, may not have opened successfully."
+                                )
 
                 except asyncio.CancelledError:
                     raise

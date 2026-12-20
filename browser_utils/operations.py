@@ -27,6 +27,7 @@ from config import (
     INITIAL_WAIT_MS_BEFORE_POLLING,
     LAST_CHAT_TURN_SELECTOR,
     MODELS_ENDPOINT_URL_CONTAINS,
+    POLLING_INTERVAL,
     QUOTA_EXCEEDED_SELECTOR,
     SCROLL_CONTAINER_SELECTOR,
 )
@@ -1270,7 +1271,7 @@ async def _wait_for_response_completion(
                     f"[{req_id}] (WaitV3) Primary conditions not met ({', '.join(reasons)}). Continuing polling..."
                 )
 
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(POLLING_INTERVAL / 1000)
 
 
 async def _get_final_response_content(

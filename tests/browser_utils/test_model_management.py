@@ -556,6 +556,7 @@ async def test_switch_ai_studio_model_incognito_toggle(mock_page):
 
         # Mock incognito button - INACTIVE initially
         mock_incognito = MagicMock()
+        mock_incognito.count = AsyncMock(return_value=1)
         mock_incognito.wait_for = AsyncMock()
         mock_incognito.click = AsyncMock()
         # First check returns inactive, second check (after click) returns active
@@ -1573,6 +1574,7 @@ async def test_switch_model_incognito_retry(mock_page):
     type(mock_locator).first = PropertyMock(return_value=mock_element)
 
     mock_incognito = MagicMock()
+    mock_incognito.count = AsyncMock(return_value=1)
     mock_incognito.wait_for = AsyncMock()
     mock_incognito.get_attribute = AsyncMock(side_effect=[[], ["ms-button-active"]])
     mock_incognito.click = AsyncMock()

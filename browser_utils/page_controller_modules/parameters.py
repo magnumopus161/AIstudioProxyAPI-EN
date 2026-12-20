@@ -77,7 +77,12 @@ class ParameterController(BaseController):
 
         # Adjust Top P
         top_p_to_set = request_params.get("top_p", DEFAULT_TOP_P)
-        await self._adjust_top_p(top_p_to_set, check_client_disconnected)
+        await self._adjust_top_p(
+            top_p_to_set,
+            check_client_disconnected,
+            page_params_cache,
+            params_cache_lock,
+        )
         await self._check_disconnect(
             check_client_disconnected, "End Parameter Adjustment"
         )
@@ -472,7 +477,13 @@ class ParameterController(BaseController):
                 if isinstance(e, ClientDisconnectedError):
                     raise
 
-    async def _adjust_top_p(self, top_p: float, check_client_disconnected: Callable):
+    async def _adjust_top_p(
+        self,
+        top_p: float,
+        check_client_disconnected: Callable,
+        page_params_cache: Optional[dict] = None,
+        params_cache_lock: Optional[asyncio.Lock] = None,
+    ):
         """Adjust Top P parameter."""
         clamped_top_p = max(0.0, min(1.0, top_p))
 
@@ -480,6 +491,12 @@ class ParameterController(BaseController):
             self.logger.warning(
                 f"Top P {top_p} out of range [0, 1], clamped to {clamped_top_p}"
             )
+
+        if page_params_cache is not None:
+            cached_top_p = page_params_cache.get("top_p")
+            if cached_top_p is not None and abs(cached_top_p - clamped_top_p) < 1e-9:
+                self.logger.debug(f"[Param] Top P: {clamped_top_p} (Cached)")
+                return
 
         top_p_input_locator = self.page.locator(TOP_P_INPUT_SELECTOR)
         if await top_p_input_locator.count() == 0:
