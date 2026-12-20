@@ -352,7 +352,7 @@ async def queue_worker() -> None:
                         ):
                             try:
                                 client_disco_checker("Post-stream check")
-                                await asyncio.sleep(0.5)
+                                await asyncio.sleep(0.1)
                                 client_disco_checker("Post-sleep check")
                                 btn = submit_btn_loc.first
                                 if await btn.count() > 0:
