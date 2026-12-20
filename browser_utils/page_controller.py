@@ -125,9 +125,6 @@ class PageController(
         """Clear chat history and invalidate function calling cache."""
         self.logger.info(f"[{self.req_id}] Clearing chat history...")
 
-        # Invalidate FC cache since we're starting a new chat
-        self.invalidate_fc_cache("new_chat")
-
         btn = self.page.locator(CLEAR_CHAT_BUTTON_SELECTOR)
         if await btn.is_enabled(timeout=5000):
             await btn.click(timeout=CLICK_TIMEOUT_MS)
@@ -183,7 +180,7 @@ class PageController(
                             break
                         if asyncio.get_event_loop().time() >= deadline:
                             break
-                        await asyncio.sleep(0.1)
+                        await asyncio.sleep(0.05)
                     if not is_btn_enabled:
                         self.logger.warning(
                             f"[{self.req_id}] Submit button still disabled after wait, trying keyboard fallback."
@@ -200,7 +197,8 @@ class PageController(
                 if is_btn_enabled:
                     try:
                         # Defensive workarounds before click: handle dialogs, backdrops and tooltips
-                        await self._handle_post_upload_dialog()
+                        if image_list:
+                            await self._handle_post_upload_dialog()
                         await self._dismiss_backdrops()
                         if hasattr(self, "_dismiss_tooltip_overlays"):
                             await self._dismiss_tooltip_overlays()
